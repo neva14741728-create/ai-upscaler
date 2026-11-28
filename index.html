@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AI高画質化 – ブラウザだけで画像をアップスケール</title>
+  <meta name="description" content="画像をAIで2倍・4倍に高解像度化。処理はすべてブラウザ内で行い、画像を外部に送信しません。">
+  <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="AI高画質化">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <img src="icons/icon.svg" alt="" width="32" height="32">
+      <h1>AI高画質化</h1>
+      <span class="badge" title="画像はこの端末の中だけで処理されます">🔒 端末内で処理</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p class="privacy">
+      <strong>画像は外部に送信されません。</strong>
+      AIの処理はすべてお使いのブラウザの中で行われ、画像がサーバーにアップロードされることはありません。
+      インターネット接続はAIモデルとプログラムの初回ダウンロードにだけ使います。
+    </p>
+
+    <div id="errorBox" class="alert" role="alert" hidden>
+      <div class="alert-body">
+        <strong id="errorTitle">エラー</strong>
+        <p id="errorText"></p>
+      </div>
+      <button type="button" class="icon-btn" id="errorClose" aria-label="閉じる">✕</button>
+    </div>
+
+    <!-- 1. 画像の入力 -->
+    <section class="card" id="inputCard" aria-labelledby="h-input">
+      <h2 id="h-input"><span class="step">1</span>画像を選ぶ</h2>
+      <div id="dropZone" class="dropzone">
+        <p class="drop-text">ここに画像をドラッグ＆ドロップ</p>
+        <div class="btn-row">
+          <label class="btn primary">
+            <span>📁 画像を選ぶ</span>
+            <input type="file" id="fileInput" accept="image/*" class="visually-hidden">
+          </label>
+          <label class="btn touch-only">
+            <span>📷 カメラで撮影</span>
+            <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden">
+          </label>
+        </div>
+        <p class="hint">JPEG / PNG / WebP / GIF / BMP に対応。長辺 2048px までがおすすめです。</p>
+      </div>
+      <div id="sourceBox" class="source" hidden>
+        <img id="sourceThumb" alt="選んだ画像のプレビュー">
+        <div class="source-meta">
+          <p id="sourceName" class="filename"></p>
+          <p id="sourceInfo" class="muted"></p>
+          <button type="button" class="btn small" id="changeBtn">別の画像を選ぶ</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. 設定 -->
+    <section class="card" id="settingsCard" aria-labelledby="h-settings">
+      <h2 id="h-settings"><span class="step">2</span>設定</h2>
+
+      <fieldset class="field">
+        <legend>倍率</legend>
+        <div class="segmented">
+          <label><input type="radio" name="scale" value="2" checked><span>2倍</span></label>
+          <label><input type="radio" name="scale" value="4"><span>4倍</span></label>
+        </div>
+      </fieldset>
+
+      <fieldset class="field">
+        <legend>AIモデル</legend>
+        <div class="model-list">
+          <label class="model-opt">
+            <input type="radio" name="model" value="slim">
+            <span class="model-card">
+              <span class="model-name">高速</span>
+              <span class="model-desc">軽くて速い。古いスマホ向け</span>
+              <span class="model-size" data-model="slim"></span>
+            </span>
+          </label>
+          <label class="model-opt">
+            <input type="radio" name="model" value="medium" checked>
+            <span class="model-card">
+              <span class="model-name">標準</span>
+              <span class="model-desc">画質と速さのバランス（おすすめ）</span>
+              <span class="model-size" data-model="medium"></span>
+            </span>
+          </label>
+          <label class="model-opt">
+            <input type="radio" name="model" value="thick">
+            <span class="model-card">
+              <span class="model-name">高品質</span>
+              <span class="model-desc">最もきれい。処理が重くPC向け</span>
+              <span class="model-size" data-model="thick"></span>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+
+      <p class="notice" id="modelNotice"></p>
+
+      <details class="advanced">
+        <summary>詳細設定</summary>
+        <label class="field-inline">
+          <span>計算方式</span>
+          <select id="backendSelect">
+            <option value="auto" selected>自動（おすすめ）</option>
+            <option value="webgpu">WebGPU（実験的）</option>
+            <option value="webgl">WebGL</option>
+            <option value="wasm">WASM</option>
+            <option value="cpu">CPU（とても遅い）</option>
+          </select>
+        </label>
+        <label class="field-inline">
+          <span>タイルサイズ</span>
+          <select id="tileSelect">
+            <option value="auto" selected>自動</option>
+            <option value="64">64px（省メモリ）</option>
+            <option value="96">96px</option>
+            <option value="128">128px</option>
+            <option value="192">192px</option>
+            <option value="256">256px（高速・メモリ多）</option>
+          </select>
+        </label>
+        <p class="muted small-text" id="envInfo"></p>
+      </details>
+
+      <button type="button" class="btn primary big" id="runBtn" disabled>✨ 高画質化する</button>
+    </section>
+
+    <!-- 進捗 -->
+    <section class="card" id="progressCard" hidden aria-live="polite">
+      <div class="progress-head">
+        <span id="progressLabel">準備中…</span>
+        <span id="progressPct" class="pct">0%</span>
+      </div>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progressBar">
+        <div class="progress-fill" id="progressFill"></div>
+      </div>
+      <p class="muted small-text" id="progressSub">処理中は画面を閉じたり、他のアプリに切り替えたりしないでください。</p>
+      <button type="button" class="btn danger" id="cancelBtn">キャンセル</button>
+    </section>
+
+    <!-- 3. 結果 -->
+    <section class="card" id="resultCard" hidden aria-labelledby="h-result">
+      <h2 id="h-result"><span class="step">3</span>結果</h2>
+      <div class="compare" id="compare">
+        <img id="afterImg" class="compare-img" alt="処理後の画像">
+        <div class="compare-before" id="compareBefore">
+          <img id="beforeImg" class="compare-img" alt="処理前の画像">
+        </div>
+        <span class="compare-tag left">処理前</span>
+        <span class="compare-tag right">処理後</span>
+        <div class="compare-handle" id="compareHandle" role="slider" tabindex="0"
+             aria-label="処理前と処理後の比較位置" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+          <span class="compare-knob" aria-hidden="true">⇔</span>
+        </div>
+      </div>
+      <p class="muted small-text center">左右にドラッグして比べられます</p>
+      <p id="resultInfo" class="result-info"></p>
+
+      <button type="button" class="btn" id="zoomBtn">🔍 拡大して見る</button>
+
+      <fieldset class="field">
+        <legend>保存形式</legend>
+        <div class="segmented">
+          <label><input type="radio" name="format" value="png" checked><span>PNG（劣化なし）</span></label>
+          <label><input type="radio" name="format" value="jpeg"><span>JPEG（軽い）</span></label>
+        </div>
+      </fieldset>
+      <label class="field-inline" id="qualityRow" hidden>
+        <span>JPEG画質 <output id="qualityOut">92</output></span>
+        <input type="range" id="qualityInput" min="60" max="100" value="92">
+      </label>
+
+      <div class="btn-row stretch">
+        <button type="button" class="btn primary" id="downloadBtn">⬇ ダウンロード</button>
+        <button type="button" class="btn" id="shareBtn" hidden>↗ 共有・写真に保存</button>
+      </div>
+      <p class="muted small-text" id="saveHint"></p>
+    </section>
+  </main>
+
+  <footer class="wrap site-footer">
+    <p>AIモデル: <a href="https://upscalerjs.com/" rel="noopener">UpscalerJS</a> ESRGAN（MIT） /
+      推論: <a href="https://www.tensorflow.org/js" rel="noopener">TensorFlow.js</a>（Apache-2.0）</p>
+    <p>画像は端末の外へ送信されません。</p>
+  </footer>
+
+  <!-- 確認ダイアログ -->
+  <dialog id="confirmDialog" class="dialog">
+    <form method="dialog">
+      <h3 id="confirmTitle">確認</h3>
+      <p id="confirmText"></p>
+      <div class="btn-row stretch">
+        <button value="cancel" class="btn">やめる</button>
+        <button value="ok" class="btn primary" id="confirmOk">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 拡大ビューア -->
+  <div class="viewer" id="viewer" hidden role="dialog" aria-modal="true" aria-label="拡大表示">
+    <div class="viewer-bar">
+      <button type="button" class="btn small" id="viewerFit">全体</button>
+      <button type="button" class="btn small" id="viewer1x">等倍</button>
+      <button type="button" class="btn small" id="viewerHold" title="押している間、処理前を表示">押して処理前</button>
+      <span class="viewer-zoom" id="viewerZoom">100%</span>
+      <button type="button" class="btn small" id="viewerClose" aria-label="閉じる">✕ 閉じる</button>
+    </div>
+    <div class="viewer-stage" id="viewerStage">
+      <img id="viewerImg" alt="拡大表示中の画像" draggable="false">
+    </div>
+    <p class="viewer-hint">ピンチ・ホイールで拡大／ドラッグで移動／ダブルタップで切替</p>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
