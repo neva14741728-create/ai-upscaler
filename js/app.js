@@ -1,5 +1,7 @@
 import { setupCompare } from './compare.js';
 import { setupViewer } from './viewer.js';
+import { setupComposer } from './composer.js';
+import { canShareFiles, downloadFile, bindShareButton } from './save.js';
 
 /* ---------- 設定 ---------- */
 const MAX_INPUT_LONG_SIDE = 2048;            // 入力の長辺の上限
@@ -35,6 +37,8 @@ const el = {
   qualityRow: $('qualityRow'), qualityInput: $('qualityInput'), qualityOut: $('qualityOut'),
   downloadBtn: $('downloadBtn'), shareBtn: $('shareBtn'), saveHint: $('saveHint'),
   confirmDialog: $('confirmDialog'), confirmTitle: $('confirmTitle'), confirmText: $('confirmText'), confirmOk: $('confirmOk'),
+  toComposeBtn: $('toComposeBtn'),
+  tabUpscale: $('tabUpscale'), tabCompose: $('tabCompose'), panelUpscale: $('panelUpscale'), panelCompose: $('panelCompose'),
 };
 
 const compare = setupCompare(el.compare, el.compareHandle);
@@ -53,6 +57,7 @@ const state = {
   phase: '',
   backendName: null,
   wakeLock: null,
+  tab: 'upscale',
 };
 
 const getScale = () => Number(document.querySelector('input[name=scale]:checked').value);
@@ -60,6 +65,20 @@ const getModel = () => document.querySelector('input[name=model]:checked').value
 const getFormat = () => document.querySelector('input[name=format]:checked').value;
 const fmtMB = (n) => (n < 1 ? `${Math.round(n * 1000)}KB` : `${n.toFixed(1)}MB`);
 const fmtPx = (w, h) => `${w.toLocaleString()}×${h.toLocaleString()}px`;
+
+/* ---------- スタンプ合成（js/composer.js）とのつなぎ ---------- */
+const composer = setupComposer({
+  IS_IOS, MAX_OUTPUT_PIXELS, MAX_INPUT_LONG_SIDE, MAX_FILE_BYTES,
+  showError: (code, detail) => showError(code, detail),
+  hideError: () => hideError(),
+  confirmDialog: (...a) => confirmDialog(...a),
+  upscale: (job) => startUpscale(job),       // スタンプを既存の ESRGAN で高画質化
+  finishUpscale: () => finishRun('done'),
+  isBusy: () => state.running,
+  getModelLabel: () => MODEL_INFO[getModel()].label,
+  getResultFile: () => (state.result ? new File([state.result.pngBlob], outName('png'), { type: 'image/png' }) : null),
+  sendToUpscale: (file) => { showTab('upscale'); handleFile(file); }, // 合成結果・背景を高画質化タブへ
+});
 
 /* ---------- エラー表示 ---------- */
 const ERRORS = {
@@ -72,6 +91,8 @@ const ERRORS = {
   'backend': ['この端末では処理できません', 'WebGPU / WebGL / WASM のいずれも使えませんでした。最新のブラウザでお試しください。'],
   'worker': ['処理が中断されました', 'ブラウザが処理を停止しました。メモリ不足の可能性があります。倍率を下げるか、画像を小さくしてお試しください。'],
   'export': ['画像の書き出しに失敗しました', '出力画像が大きすぎる可能性があります。倍率を下げてお試しください。'],
+  'stamp-too-large': ['このスタンプは高画質化できません', `AIで高画質化できるのは、長辺 ${MAX_INPUT_LONG_SIDE}px 以内で、高画質化後の画素数がこの端末の上限（約${Math.round(MAX_OUTPUT_PIXELS / 1e6)}メガピクセル）以内のスタンプです。\n「2倍」を選ぶか、小さい素材でお試しください。`],
+  'compose-export': ['合成画像の書き出しに失敗しました', '背景画像が大きすぎて、このブラウザでは書き出せなかった可能性があります。\niPhone / iPad の Safari では 16,777,216画素（例: 4096×4096px）以下の背景画像をお使いください。\n他のアプリやタブを閉じると成功することもあります。'],
   'unknown': ['エラーが発生しました', '予期しないエラーです。ページを再読み込みしてもう一度お試しください。'],
 };
 
@@ -194,23 +215,50 @@ el.fileInput.addEventListener('change', onPick);
 el.cameraInput.addEventListener('change', onPick);
 el.changeBtn.addEventListener('click', () => el.fileInput.click());
 
-// ドラッグ＆ドロップ（ページ全体で受け付ける）
+// ドラッグ＆ドロップ（ページ全体で受け付ける。表示中のタブに渡す）
+function receiveFiles(files) {
+  if (!files.length) return;
+  if (state.tab === 'compose') composer.handleFiles(files);
+  else handleFile(files[0]);
+}
 let dragDepth = 0;
-window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; el.dropZone.classList.add('dragover'); });
-window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; el.dropZone.classList.remove('dragover'); } });
+window.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
 window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
-  el.dropZone.classList.remove('dragover');
-  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (f) handleFile(f);
+  document.body.classList.remove('dragging');
+  receiveFiles([...(e.dataTransfer?.files || [])]);
 });
 // クリップボードからの貼り付け（PC）
 window.addEventListener('paste', (e) => {
-  const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
-  if (item) handleFile(item.getAsFile());
+  const files = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith('image/')).map((i) => i.getAsFile());
+  receiveFiles(files.filter(Boolean));
 });
+
+/* ---------- タブ ---------- */
+function showTab(name) {
+  state.tab = name;
+  const compose = name === 'compose';
+  el.panelUpscale.hidden = compose;
+  el.panelCompose.hidden = !compose;
+  el.tabUpscale.setAttribute('aria-selected', String(!compose));
+  el.tabCompose.setAttribute('aria-selected', String(compose));
+  el.tabUpscale.tabIndex = compose ? -1 : 0;
+  el.tabCompose.tabIndex = compose ? 0 : -1;
+  const hash = compose ? '#compose' : '';
+  if (location.hash !== hash) history.replaceState(null, '', hash || location.pathname + location.search);
+  if (compose) composer.onShow();
+}
+el.tabUpscale.addEventListener('click', () => showTab('upscale'));
+el.tabCompose.addEventListener('click', () => showTab('compose'));
+[el.tabUpscale, el.tabCompose].forEach((t) => t.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const next = state.tab === 'compose' ? 'upscale' : 'compose';
+  showTab(next);
+  (next === 'compose' ? el.tabCompose : el.tabUpscale).focus();
+}));
 
 /* ---------- Worker ---------- */
 function getWorker() {
@@ -260,7 +308,7 @@ function onWorkerMessage(ev) {
       break;
     case 'progress': {
       const pct = (m.done / m.total) * 100;
-      let label = `高解像度化しています… (${m.done}/${m.total})`;
+      let label = `${runCtx.label}を高解像度化しています… (${m.done}/${m.total})`;
       if (m.done > 0 && m.elapsed) {
         const remain = (m.elapsed / m.done) * (m.total - m.done) / 1000;
         if (m.done < m.total && m.elapsed > 1500) label += `　残り約${remain < 60 ? `${Math.ceil(remain)}秒` : `${Math.ceil(remain / 60)}分`}`;
@@ -271,7 +319,8 @@ function onWorkerMessage(ev) {
     case 'done':
       markCached(runCtx.model, runCtx.scale);
       updateModelInfo();
-      onDone(m);
+      // 呼び出し側が結果を受け取り、後処理が終わったら finishRun('done') を呼ぶ
+      runCtx.resolve({ kind: 'done', m });
       break;
     case 'cancelled':
       finishRun('cancelled');
@@ -323,25 +372,42 @@ async function run() {
     return showError('memory', e);
   }
 
-  let tile = el.tileSelect.value === 'auto' ? null : Number(el.tileSelect.value);
-  if (!tile) {
-    tile = IS_MOBILE ? (model === 'thick' ? 64 : 96) : (model === 'thick' ? 96 : 160);
-  }
+  const res = await startUpscale({ pixels, width: w, height: h, scale, model, hasAlpha, label: '画像' });
+  if (res.kind !== 'done') return;
+  await onDone(res.m, { scale, model, w, h, beforeBlob });
+}
 
-  state.running = true;
-  runCtx = { scale, model, w, h, beforeBlob, started: performance.now() };
-  el.runBtn.disabled = true;
-  el.changeBtn.disabled = true;
-  el.progressCard.hidden = false;
-  el.progressSub.textContent = '処理中は画面を閉じたり、他のアプリに切り替えたりしないでください。';
-  setProgress(0, '準備中…', true);
-  el.progressCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  requestWakeLock();
+/**
+ * 高画質化ジョブを Worker に渡す（高画質化タブとスタンプ合成タブで共用）。
+ * 戻り値: { kind: 'done', m } | { kind: 'cancelled' } | { kind: 'error', code }
+ * kind が 'done' のときは、呼び出し側が後処理のあと必ず finishRun('done') を呼ぶ。
+ */
+function startUpscale({ pixels, width, height, scale, model = getModel(), hasAlpha = false, label = '画像' }) {
+  return new Promise((resolve) => {
+    let tile = el.tileSelect.value === 'auto' ? null : Number(el.tileSelect.value);
+    if (!tile) tile = IS_MOBILE ? (model === 'thick' ? 64 : 96) : (model === 'thick' ? 96 : 160);
 
-  getWorker().postMessage({
-    type: 'run', pixels, width: w, height: h, scale, modelKey: model,
-    tileSize: tile, pad: 16, hasAlpha, backend: el.backendSelect.value,
-  }, [pixels]);
+    state.running = true;
+    runCtx = { scale, model, label, resolve, started: performance.now() };
+    setBusyUi(true);
+    el.progressCard.hidden = false;
+    el.progressSub.textContent = '処理中は画面を閉じたり、他のアプリに切り替えたりしないでください。';
+    setProgress(0, '準備中…', true);
+    el.progressCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    requestWakeLock();
+
+    getWorker().postMessage({
+      type: 'run', pixels, width, height, scale, modelKey: model,
+      tileSize: tile, pad: 16, hasAlpha, backend: el.backendSelect.value,
+    }, [pixels]);
+  });
+}
+
+function setBusyUi(busy) {
+  el.runBtn.disabled = busy || !state.source;
+  el.changeBtn.disabled = busy;
+  el.toComposeBtn.disabled = busy;
+  composer.setBusy(busy);
 }
 
 el.runBtn.addEventListener('click', run);
@@ -353,7 +419,8 @@ el.cancelBtn.addEventListener('click', () => {
   if (state.phase === 'upscale') {
     state.worker && state.worker.postMessage({ type: 'cancel' });
     // 1タイルが長い場合に備え、一定時間で強制終了
-    setTimeout(() => { if (state.running) { killWorker(); finishRun('cancelled'); } }, 4000);
+    const ctx = runCtx;
+    setTimeout(() => { if (state.running && runCtx === ctx) { killWorker(); finishRun('cancelled'); } }, 4000);
   } else {
     // モデル読み込み中は中断できないので Worker ごと止める
     killWorker();
@@ -362,19 +429,19 @@ el.cancelBtn.addEventListener('click', () => {
 });
 
 function finishRun(kind, code, detail) {
+  const ctx = runCtx;
+  runCtx = null;
   state.running = false;
   state.phase = '';
-  el.runBtn.disabled = !state.source;
-  el.changeBtn.disabled = false;
+  setBusyUi(false);
   el.cancelBtn.disabled = false;
   el.progressCard.hidden = true;
   releaseWakeLock();
   if (kind === 'error') showError(code, detail);
-  runCtx = null;
+  if (ctx) ctx.resolve({ kind, code }); // 'done' のときは解決済みなので何も起きない
 }
 
-async function onDone(m) {
-  const ctx0 = runCtx;
+async function onDone(m, ctx0) {
   setProgress(100, '画像を書き出しています…', true);
   try {
     const canvas = document.createElement('canvas');
@@ -409,12 +476,15 @@ function showResult() {
     `${fmtPx(r.inW, r.inH)} → ${fmtPx(r.w, r.h)}（${r.scale}倍・${MODEL_INFO[r.model].label}）` +
     `　${(r.ms / 1000).toFixed(1)}秒・${BACKEND_LABEL[r.backend] || r.backend}`;
   el.resultCard.hidden = false;
+  resultShare.reset();
+  composer.setResultAvailable(true);
   updateOutputUi();
   el.resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function clearResult() {
   const r = state.result;
+  composer.setResultAvailable(false);
   if (!r) { el.resultCard.hidden = true; return; }
   URL.revokeObjectURL(r.afterUrl);
   if (r.ownsBefore) URL.revokeObjectURL(r.beforeUrl);
@@ -431,10 +501,10 @@ el.qualityInput.addEventListener('input', () => { el.qualityOut.textContent = el
 
 function updateOutputUi() {
   el.qualityRow.hidden = getFormat() !== 'jpeg';
-  const canShareFiles = !!(navigator.canShare && navigator.share &&
-    navigator.canShare({ files: [new File([new Blob()], 'x.png', { type: 'image/png' })] }));
-  el.shareBtn.hidden = !canShareFiles;
-  el.saveHint.textContent = canShareFiles && IS_IOS
+  resultShare.reset();
+  const share = canShareFiles();
+  el.shareBtn.hidden = !share;
+  el.saveHint.textContent = share && IS_IOS
     ? 'iPhone で写真アプリに保存するには「共有・写真に保存」→「画像を保存」を選んでください。'
     : '';
 }
@@ -465,12 +535,7 @@ el.downloadBtn.addEventListener('click', async () => {
   if (!state.result) return;
   try {
     el.downloadBtn.disabled = true;
-    const file = await makeOutputFile();
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url; a.download = file.name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    downloadFile(await makeOutputFile());
   } catch (e) {
     showError(e.code || 'export', e);
   } finally {
@@ -478,18 +543,17 @@ el.downloadBtn.addEventListener('click', async () => {
   }
 });
 
-el.shareBtn.addEventListener('click', async () => {
-  if (!state.result) return;
-  try {
-    el.shareBtn.disabled = true;
-    const file = await makeOutputFile();
-    await navigator.share({ files: [file], title: 'AI高画質化した画像' });
-  } catch (e) {
-    if (e && e.name === 'AbortError') return; // ユーザーが共有を閉じた
-    showError(e.code || 'export', e);
-  } finally {
-    el.shareBtn.disabled = false;
-  }
+const resultShare = bindShareButton(el.shareBtn, () => {
+  if (!state.result) throw Object.assign(new Error('no result'), { code: 'export' });
+  return makeOutputFile();
+}, (e) => showError(e.code || 'export', e));
+el.qualityInput.addEventListener('change', () => resultShare.reset());
+
+// 高画質化した結果を、劣化なし（PNG）のままスタンプ合成の背景にする
+el.toComposeBtn.addEventListener('click', async () => {
+  if (!state.result || state.running) return;
+  showTab('compose');
+  await composer.setBaseFile(new File([state.result.pngBlob], outName('png'), { type: 'image/png' }));
 });
 
 el.zoomBtn.addEventListener('click', () => {
@@ -505,6 +569,9 @@ function releaseWakeLock() {
   try { state.wakeLock && state.wakeLock.release(); } catch { /* noop */ }
   state.wakeLock = null;
 }
+
+/* ---------- 初期表示 ---------- */
+showTab(location.hash === '#compose' ? 'compose' : 'upscale');
 
 /* ---------- PWA ---------- */
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
