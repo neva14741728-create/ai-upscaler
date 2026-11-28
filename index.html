@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AI高画質化 – ブラウザだけで画像をアップスケール</title>
-  <meta name="description" content="画像をAIで2倍・4倍に高解像度化。処理はすべてブラウザ内で行い、画像を外部に送信しません。">
+  <meta name="description" content="画像をAIで2倍・4倍に高解像度化し、画質を落とさずにスタンプを合成。処理はすべてブラウザ内で行い、画像を外部に送信しません。">
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111317" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
@@ -27,9 +27,14 @@
   <main class="wrap">
     <p class="privacy">
       <strong>画像は外部に送信されません。</strong>
-      AIの処理はすべてお使いのブラウザの中で行われ、画像がサーバーにアップロードされることはありません。
+      AIの処理もスタンプ合成も、すべてお使いのブラウザの中で行われ、画像がサーバーにアップロードされることはありません。
       インターネット接続はAIモデルとプログラムの初回ダウンロードにだけ使います。
     </p>
+
+    <div class="tabs" role="tablist" aria-label="機能の切り替え">
+      <button type="button" class="tab" role="tab" id="tabUpscale" aria-controls="panelUpscale" aria-selected="true">✨ 高画質化</button>
+      <button type="button" class="tab" role="tab" id="tabCompose" aria-controls="panelCompose" aria-selected="false" tabindex="-1">🧩 スタンプ合成</button>
+    </div>
 
     <div id="errorBox" class="alert" role="alert" hidden>
       <div class="alert-body">
@@ -39,107 +44,7 @@
       <button type="button" class="icon-btn" id="errorClose" aria-label="閉じる">✕</button>
     </div>
 
-    <!-- 1. 画像の入力 -->
-    <section class="card" id="inputCard" aria-labelledby="h-input">
-      <h2 id="h-input"><span class="step">1</span>画像を選ぶ</h2>
-      <div id="dropZone" class="dropzone">
-        <p class="drop-text">ここに画像をドラッグ＆ドロップ</p>
-        <div class="btn-row">
-          <label class="btn primary">
-            <span>📁 画像を選ぶ</span>
-            <input type="file" id="fileInput" accept="image/*" class="visually-hidden">
-          </label>
-          <label class="btn touch-only">
-            <span>📷 カメラで撮影</span>
-            <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden">
-          </label>
-        </div>
-        <p class="hint">JPEG / PNG / WebP / GIF / BMP に対応。長辺 2048px までがおすすめです。</p>
-      </div>
-      <div id="sourceBox" class="source" hidden>
-        <img id="sourceThumb" alt="選んだ画像のプレビュー">
-        <div class="source-meta">
-          <p id="sourceName" class="filename"></p>
-          <p id="sourceInfo" class="muted"></p>
-          <button type="button" class="btn small" id="changeBtn">別の画像を選ぶ</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. 設定 -->
-    <section class="card" id="settingsCard" aria-labelledby="h-settings">
-      <h2 id="h-settings"><span class="step">2</span>設定</h2>
-
-      <fieldset class="field">
-        <legend>倍率</legend>
-        <div class="segmented">
-          <label><input type="radio" name="scale" value="2" checked><span>2倍</span></label>
-          <label><input type="radio" name="scale" value="4"><span>4倍</span></label>
-        </div>
-      </fieldset>
-
-      <fieldset class="field">
-        <legend>AIモデル</legend>
-        <div class="model-list">
-          <label class="model-opt">
-            <input type="radio" name="model" value="slim">
-            <span class="model-card">
-              <span class="model-name">高速</span>
-              <span class="model-desc">軽くて速い。古いスマホ向け</span>
-              <span class="model-size" data-model="slim"></span>
-            </span>
-          </label>
-          <label class="model-opt">
-            <input type="radio" name="model" value="medium" checked>
-            <span class="model-card">
-              <span class="model-name">標準</span>
-              <span class="model-desc">画質と速さのバランス（おすすめ）</span>
-              <span class="model-size" data-model="medium"></span>
-            </span>
-          </label>
-          <label class="model-opt">
-            <input type="radio" name="model" value="thick">
-            <span class="model-card">
-              <span class="model-name">高品質</span>
-              <span class="model-desc">最もきれい。処理が重くPC向け</span>
-              <span class="model-size" data-model="thick"></span>
-            </span>
-          </label>
-        </div>
-      </fieldset>
-
-      <p class="notice" id="modelNotice"></p>
-
-      <details class="advanced">
-        <summary>詳細設定</summary>
-        <label class="field-inline">
-          <span>計算方式</span>
-          <select id="backendSelect">
-            <option value="auto" selected>自動（おすすめ）</option>
-            <option value="webgpu">WebGPU（実験的）</option>
-            <option value="webgl">WebGL</option>
-            <option value="wasm">WASM</option>
-            <option value="cpu">CPU（とても遅い）</option>
-          </select>
-        </label>
-        <label class="field-inline">
-          <span>タイルサイズ</span>
-          <select id="tileSelect">
-            <option value="auto" selected>自動</option>
-            <option value="64">64px（省メモリ）</option>
-            <option value="96">96px</option>
-            <option value="128">128px</option>
-            <option value="192">192px</option>
-            <option value="256">256px（高速・メモリ多）</option>
-          </select>
-        </label>
-        <p class="muted small-text" id="envInfo"></p>
-      </details>
-
-      <button type="button" class="btn primary big" id="runBtn" disabled>✨ 高画質化する</button>
-    </section>
-
-    <!-- 進捗 -->
+    <!-- 進捗（両方のタブで共用） -->
     <section class="card" id="progressCard" hidden aria-live="polite">
       <div class="progress-head">
         <span id="progressLabel">準備中…</span>
@@ -152,44 +57,279 @@
       <button type="button" class="btn danger" id="cancelBtn">キャンセル</button>
     </section>
 
-    <!-- 3. 結果 -->
-    <section class="card" id="resultCard" hidden aria-labelledby="h-result">
-      <h2 id="h-result"><span class="step">3</span>結果</h2>
-      <div class="compare" id="compare">
-        <img id="afterImg" class="compare-img" alt="処理後の画像">
-        <div class="compare-before" id="compareBefore">
-          <img id="beforeImg" class="compare-img" alt="処理前の画像">
+    <!-- ===== 高画質化タブ ===== -->
+    <div id="panelUpscale" role="tabpanel" aria-labelledby="tabUpscale">
+      <!-- 1. 画像の入力 -->
+      <section class="card" id="inputCard" aria-labelledby="h-input">
+        <h2 id="h-input"><span class="step">1</span>画像を選ぶ</h2>
+        <div id="dropZone" class="dropzone">
+          <p class="drop-text">ここに画像をドラッグ＆ドロップ</p>
+          <div class="btn-row">
+            <label class="btn primary">
+              <span>📁 画像を選ぶ</span>
+              <input type="file" id="fileInput" accept="image/*" class="visually-hidden">
+            </label>
+            <label class="btn touch-only">
+              <span>📷 カメラで撮影</span>
+              <input type="file" id="cameraInput" accept="image/*" capture="environment" class="visually-hidden">
+            </label>
+          </div>
+          <p class="hint">JPEG / PNG / WebP / GIF / BMP に対応。長辺 2048px までがおすすめです。</p>
         </div>
-        <span class="compare-tag left">処理前</span>
-        <span class="compare-tag right">処理後</span>
-        <div class="compare-handle" id="compareHandle" role="slider" tabindex="0"
-             aria-label="処理前と処理後の比較位置" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
-          <span class="compare-knob" aria-hidden="true">⇔</span>
+        <div id="sourceBox" class="source" hidden>
+          <img id="sourceThumb" alt="選んだ画像のプレビュー">
+          <div class="source-meta">
+            <p id="sourceName" class="filename"></p>
+            <p id="sourceInfo" class="muted"></p>
+            <button type="button" class="btn small" id="changeBtn">別の画像を選ぶ</button>
+          </div>
         </div>
-      </div>
-      <p class="muted small-text center">左右にドラッグして比べられます</p>
-      <p id="resultInfo" class="result-info"></p>
+      </section>
 
-      <button type="button" class="btn" id="zoomBtn">🔍 拡大して見る</button>
+      <!-- 2. 設定 -->
+      <section class="card" id="settingsCard" aria-labelledby="h-settings">
+        <h2 id="h-settings"><span class="step">2</span>設定</h2>
 
-      <fieldset class="field">
-        <legend>保存形式</legend>
-        <div class="segmented">
-          <label><input type="radio" name="format" value="png" checked><span>PNG（劣化なし）</span></label>
-          <label><input type="radio" name="format" value="jpeg"><span>JPEG（軽い）</span></label>
+        <fieldset class="field">
+          <legend>倍率</legend>
+          <div class="segmented">
+            <label><input type="radio" name="scale" value="2" checked><span>2倍</span></label>
+            <label><input type="radio" name="scale" value="4"><span>4倍</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>AIモデル（スタンプの高画質化にも使います）</legend>
+          <div class="model-list">
+            <label class="model-opt">
+              <input type="radio" name="model" value="slim">
+              <span class="model-card">
+                <span class="model-name">高速</span>
+                <span class="model-desc">軽くて速い。古いスマホ向け</span>
+                <span class="model-size" data-model="slim"></span>
+              </span>
+            </label>
+            <label class="model-opt">
+              <input type="radio" name="model" value="medium" checked>
+              <span class="model-card">
+                <span class="model-name">標準</span>
+                <span class="model-desc">画質と速さのバランス（おすすめ）</span>
+                <span class="model-size" data-model="medium"></span>
+              </span>
+            </label>
+            <label class="model-opt">
+              <input type="radio" name="model" value="thick">
+              <span class="model-card">
+                <span class="model-name">高品質</span>
+                <span class="model-desc">最もきれい。処理が重くPC向け</span>
+                <span class="model-size" data-model="thick"></span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <p class="notice" id="modelNotice"></p>
+
+        <details class="advanced">
+          <summary>詳細設定</summary>
+          <label class="field-inline">
+            <span>計算方式</span>
+            <select id="backendSelect">
+              <option value="auto" selected>自動（おすすめ）</option>
+              <option value="webgpu">WebGPU（実験的）</option>
+              <option value="webgl">WebGL</option>
+              <option value="wasm">WASM</option>
+              <option value="cpu">CPU（とても遅い）</option>
+            </select>
+          </label>
+          <label class="field-inline">
+            <span>タイルサイズ</span>
+            <select id="tileSelect">
+              <option value="auto" selected>自動</option>
+              <option value="64">64px（省メモリ）</option>
+              <option value="96">96px</option>
+              <option value="128">128px</option>
+              <option value="192">192px</option>
+              <option value="256">256px（高速・メモリ多）</option>
+            </select>
+          </label>
+          <p class="muted small-text" id="envInfo"></p>
+        </details>
+
+        <button type="button" class="btn primary big" id="runBtn" disabled>✨ 高画質化する</button>
+      </section>
+
+      <!-- 3. 結果 -->
+      <section class="card" id="resultCard" hidden aria-labelledby="h-result">
+        <h2 id="h-result"><span class="step">3</span>結果</h2>
+        <div class="compare" id="compare">
+          <img id="afterImg" class="compare-img" alt="処理後の画像">
+          <div class="compare-before" id="compareBefore">
+            <img id="beforeImg" class="compare-img" alt="処理前の画像">
+          </div>
+          <span class="compare-tag left">処理前</span>
+          <span class="compare-tag right">処理後</span>
+          <div class="compare-handle" id="compareHandle" role="slider" tabindex="0"
+               aria-label="処理前と処理後の比較位置" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+            <span class="compare-knob" aria-hidden="true">⇔</span>
+          </div>
         </div>
-      </fieldset>
-      <label class="field-inline" id="qualityRow" hidden>
-        <span>JPEG画質 <output id="qualityOut">92</output></span>
-        <input type="range" id="qualityInput" min="60" max="100" value="92">
-      </label>
+        <p class="muted small-text center">左右にドラッグして比べられます</p>
+        <p id="resultInfo" class="result-info"></p>
 
-      <div class="btn-row stretch">
-        <button type="button" class="btn primary" id="downloadBtn">⬇ ダウンロード</button>
-        <button type="button" class="btn" id="shareBtn" hidden>↗ 共有・写真に保存</button>
-      </div>
-      <p class="muted small-text" id="saveHint"></p>
-    </section>
+        <button type="button" class="btn" id="zoomBtn">🔍 拡大して見る</button>
+
+        <fieldset class="field">
+          <legend>保存形式</legend>
+          <div class="segmented">
+            <label><input type="radio" name="format" value="png" checked><span>PNG（劣化なし）</span></label>
+            <label><input type="radio" name="format" value="jpeg"><span>JPEG（軽い）</span></label>
+          </div>
+        </fieldset>
+        <label class="field-inline" id="qualityRow" hidden>
+          <span>JPEG画質 <output id="qualityOut">92</output></span>
+          <input type="range" id="qualityInput" min="60" max="100" value="92">
+        </label>
+
+        <div class="btn-row stretch">
+          <button type="button" class="btn primary" id="downloadBtn">⬇ ダウンロード</button>
+          <button type="button" class="btn" id="shareBtn" hidden>↗ 共有・写真に保存</button>
+        </div>
+        <p class="muted small-text" id="saveHint"></p>
+        <button type="button" class="btn full" id="toComposeBtn">🧩 この画像にスタンプを貼る</button>
+      </section>
+    </div>
+
+    <!-- ===== スタンプ合成タブ ===== -->
+    <div id="panelCompose" role="tabpanel" aria-labelledby="tabCompose" hidden>
+      <!-- 1. 背景画像 -->
+      <section class="card" aria-labelledby="h-cbase">
+        <h2 id="h-cbase"><span class="step">1</span>背景画像を選ぶ</h2>
+        <div id="cBaseEmpty" class="dropzone">
+          <p class="drop-text">ここに背景画像をドラッグ＆ドロップ</p>
+          <div class="btn-row">
+            <label class="btn primary">
+              <span>📁 背景画像を選ぶ</span>
+              <input type="file" id="cBaseInput" accept="image/*" class="visually-hidden">
+            </label>
+            <button type="button" class="btn" id="cUseResult" hidden>✨ 高画質化の結果を使う</button>
+          </div>
+          <p class="hint">背景画像は読み込んだ解像度のまま使い、縮小や再圧縮は一切しません。書き出す画像も同じサイズになります。</p>
+        </div>
+        <div id="cBaseBox" class="source" hidden>
+          <img id="cBaseThumb" alt="背景画像のプレビュー">
+          <div class="source-meta">
+            <p id="cBaseName" class="filename"></p>
+            <p id="cBaseInfo" class="muted"></p>
+            <div class="btn-row left">
+              <label class="btn small">
+                <span>別の画像に変更</span>
+                <input type="file" id="cBaseInput2" accept="image/*" class="visually-hidden">
+              </label>
+              <button type="button" class="btn small" id="cBaseUpscale">✨ 背景をAIで高画質化</button>
+            </div>
+          </div>
+        </div>
+        <p id="cBaseWarn" class="notice warn" hidden></p>
+      </section>
+
+      <!-- 2. スタンプ -->
+      <section class="card" id="cEditCard" hidden aria-labelledby="h-cedit">
+        <h2 id="h-cedit"><span class="step">2</span>スタンプを貼る</h2>
+        <div class="btn-row">
+          <label class="btn primary">
+            <span>➕ スタンプを追加</span>
+            <input type="file" id="cStampInput" accept="image/png,image/jpeg,image/webp,image/*" multiple class="visually-hidden">
+          </label>
+        </div>
+        <p class="muted small-text center" id="cEmptyHint">JPEG / PNG / WebP（透過PNG対応）。複数まとめて選べます。</p>
+
+        <div class="c-stage-wrap" id="cStageWrap">
+          <div class="c-stage" id="cStage" tabindex="0" aria-label="合成の編集画面。矢印キーで選択中のスタンプを移動、Delete で削除">
+            <img id="cBaseImg" alt="" draggable="false">
+            <div class="c-layer" id="cLayer"></div>
+            <div class="c-sel" id="cSel" hidden>
+              <span class="c-h c-h-rot" data-h="rot" title="ドラッグで回転（Shift で 15° 単位）"></span>
+              <span class="c-h c-h-scale" data-h="scale" title="ドラッグで拡大・縮小"></span>
+            </div>
+          </div>
+        </div>
+        <p class="muted small-text center">ドラッグで移動・2本指でピンチして拡大／回転。PC は角の●で拡大、上の●で回転、スタンプ上のホイールでも拡大できます。<br>画像の外側をスクロールするとページが動きます。</p>
+
+        <div class="c-list" id="cList" hidden></div>
+
+        <div class="c-panel" id="cPanel" hidden>
+          <div class="c-panel-head">
+            <strong id="cName"></strong>
+            <p id="cInfo" class="muted small-text"></p>
+          </div>
+          <p id="cWarn" class="notice warn" hidden></p>
+
+          <div class="btn-grid">
+            <button type="button" class="btn small" id="cFlip">↔ 左右反転</button>
+            <button type="button" class="btn small" id="cFront">⬆ 前面へ</button>
+            <button type="button" class="btn small" id="cBack">⬇ 背面へ</button>
+            <button type="button" class="btn small" id="cDup">⧉ 複製</button>
+            <button type="button" class="btn small danger-outline" id="cDelete">🗑 削除</button>
+          </div>
+
+          <label class="field-inline">
+            <span>不透明度 <output id="cOpacityOut">100</output>%</span>
+            <input type="range" id="cOpacity" min="0" max="100" value="100">
+          </label>
+          <label class="field-inline">
+            <span>大きさ（素材の原寸比） <output id="cSizeOut">100</output>%</span>
+            <input type="range" id="cSize" min="5" max="800" value="100">
+          </label>
+          <label class="field-inline">
+            <span>回転 <output id="cRotOut">0</output>°</span>
+            <input type="range" id="cRot" min="-180" max="180" value="0">
+          </label>
+
+          <fieldset class="field">
+            <legend>AIで高画質化（このスタンプだけ）</legend>
+            <div class="btn-row stretch">
+              <button type="button" class="btn" id="cUp2">✨ 2倍</button>
+              <button type="button" class="btn" id="cUp4">✨ 4倍</button>
+            </div>
+            <button type="button" class="btn small full" id="cUpUndo" hidden>↩ 高画質化を取り消す</button>
+            <p class="muted small-text" id="cUpInfo"></p>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend>白い背景を透過する</legend>
+            <label class="check"><input type="checkbox" id="cKey"> 白い背景を透過する</label>
+            <div id="cKeyOpts" hidden>
+              <label class="field-inline">
+                <span>しきい値 <output id="cKeyOut">24</output></span>
+                <input type="range" id="cKeyTh" min="1" max="120" value="24">
+              </label>
+              <p class="muted small-text">白い縁が残るときは右へ。絵の中まで消えるときは左へ。</p>
+              <label class="check"><input type="checkbox" id="cKeyAll"> 内側の白も消す（縁につながっていない白も透過）</label>
+            </div>
+          </fieldset>
+        </div>
+      </section>
+
+      <!-- 3. 書き出し -->
+      <section class="card" id="cExportCard" hidden aria-labelledby="h-cexport">
+        <h2 id="h-cexport"><span class="step">3</span>書き出す</h2>
+        <p id="cExportInfo" class="result-info"></p>
+        <fieldset class="field">
+          <legend>保存形式</legend>
+          <div class="segmented">
+            <label><input type="radio" name="cformat" value="png" checked><span>PNG（劣化なし）</span></label>
+            <label><input type="radio" name="cformat" value="jpeg"><span>JPEG（品質95）</span></label>
+          </div>
+        </fieldset>
+        <div class="btn-row stretch">
+          <button type="button" class="btn primary" id="cDownload">⬇ ダウンロード</button>
+          <button type="button" class="btn" id="cShare" hidden>↗ 共有・写真に保存</button>
+        </div>
+        <p class="muted small-text" id="cSaveHint"></p>
+        <button type="button" class="btn full" id="cToUpscale">✨ 合成結果をAIで高画質化する</button>
+      </section>
+    </div>
   </main>
 
   <footer class="wrap site-footer">

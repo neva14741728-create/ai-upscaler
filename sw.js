@@ -2,7 +2,7 @@
  * AIモデルは Worker 側で IndexedDB に保存するので、ここではキャッシュしない。
  * ファイルを更新したら VERSION を上げてください。
  */
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.1.0';
 const APP_CACHE = `app-${VERSION}`;
 const LIB_CACHE = 'lib-tfjs-4.22.0';
 
@@ -11,6 +11,8 @@ const APP_FILES = [
   './index.html',
   './css/style.css',
   './js/app.js',
+  './js/composer.js',
+  './js/save.js',
   './js/compare.js',
   './js/viewer.js',
   './js/upscale-worker.js',
